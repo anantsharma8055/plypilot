@@ -11,7 +11,11 @@ import re
 from dataclasses import dataclass, field, asdict
 from pathlib import Path
 
-DATA_DIR = Path(__file__).parent / "data"
+
+# Where PlyPilot keeps its working files when no database is set. Vercel's filesystem is read-only
+# apart from /tmp, so there the files live in /tmp (they last only as long as the instance).
+DATA_DIR = Path(os.environ.get("PLYPILOT_DATA_DIR")
+                or ("/tmp/plypilot" if os.environ.get("VERCEL") else Path(__file__).parent / "data"))
 
 # Standard sheet sizes in mm, keyed by the trade name ("8x4" = 8 ft x 4 ft).
 SHEET_SIZES = {

@@ -114,6 +114,14 @@ uv run python eval/run_eval.py --no-abstain   # baseline that always takes the t
 uv run python demo/reset.py                    # clear local orders, learned aliases and dashboard edits (never touches a database)
 ```
 
+## Deploy on Vercel
+
+Import the repo in Vercel; it finds the FastAPI app in `app/main.py` and installs from `pyproject.toml`/`uv.lock`.
+`vercel.json` gives the function up to 300 s, since reading a real order with the models takes about 70 s.
+Add these under Project > Settings > Environment Variables: `SIE_API_KEY`, `GEMINI_API_KEY`, `ANTHROPIC_API_KEY`
+(optional) and `DATABASE_URL` (Supabase's pooler string). Without `DATABASE_URL` it runs on demo data kept in
+`/tmp`, which resets whenever Vercel starts a fresh instance, so set the database for anything you want to keep.
+
 ## The five demo cases
 
 | # | Input | Language | Shows | Result |

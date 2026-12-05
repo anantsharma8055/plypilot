@@ -30,8 +30,15 @@ async def no_stale_ui(request, call_next):
     if request.url.path.startswith("/static/"):
         response.headers["Cache-Control"] = "no-cache"
     return response
-UPLOADS.mkdir(parents=True, exist_ok=True)
-app.mount("/uploads", StaticFiles(directory=UPLOADS), name="uploads")
+
+
+@app.get("/uploads/{name}")
+def uploaded_file(name: str):
+    """Files a dealer uploaded. A route, not a static mount, because on Vercel they live in /tmp."""
+    path = (UPLOADS / name).resolve()
+    if path.parent != UPLOADS.resolve() or not path.is_file():
+        raise HTTPException(404, "file not found")
+    return FileResponse(path)
 
 
 @app.get("/")
