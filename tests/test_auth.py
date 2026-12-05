@@ -163,3 +163,9 @@ def test_unreachable_database_is_503_never_signed_out_or_setup(monkeypatch):
     assert c.get("/api/orders").status_code == 503
     assert c.post("/api/auth/setup", json={"name": "X", "username": "xxx", "password": "longenough1"}).status_code == 503
     assert not auth.USERS_FILE.exists()
+
+
+def test_vercel_without_database_refuses_instead_of_using_tmp(monkeypatch):
+    monkeypatch.setenv("VERCEL", "1")
+    r = client().get("/api/auth/state")
+    assert r.status_code == 503 and "DATABASE_URL" in r.json()["detail"]

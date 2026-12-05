@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import uuid
 from pathlib import Path
 
@@ -32,6 +33,13 @@ async def require_login(request: Request, call_next):
     X-PlyPilot header, which another site's page can't add without a CORS preflight we never allow."""
     path = request.url.path
     if path.startswith("/api/") or path.startswith("/uploads/"):
+        if os.environ.get("VERCEL") and not db.enabled():
+            # Vercel runs many short-lived copies of the app, each with its own /tmp: logins and orders kept
+            # in files would exist on one copy only. A hosted PlyPilot needs its database.
+            why = db.status()["error"] or "DATABASE_URL is not set for this deployment"
+            return JSONResponse({"detail": f"No shop database: {why}. Add DATABASE_URL in Vercel > Settings > "
+                                           "Environment Variables (Supabase > Connect > Transaction pooler), then redeploy."},
+                                status_code=503)
         if request.method not in ("GET", "HEAD", "OPTIONS") and request.headers.get("x-plypilot") != "1":
             return JSONResponse({"detail": "missing X-PlyPilot header"}, status_code=403)
         try:

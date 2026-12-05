@@ -150,9 +150,14 @@ so nobody else gets to the setup screen first.
 
 Import the repo in Vercel; it finds the FastAPI app in `app/main.py` and installs from `pyproject.toml`/`uv.lock`.
 `vercel.json` gives the function up to 300 s, since reading a real order with the models takes about 70 s.
-Add these under Project > Settings > Environment Variables: `SIE_API_KEY`, `GEMINI_API_KEY`, `ANTHROPIC_API_KEY`
-(optional) and `DATABASE_URL` (Supabase's pooler string). Without `DATABASE_URL` it runs on demo data kept in
-`/tmp`, which resets whenever Vercel starts a fresh instance, so set the database for anything you want to keep.
+Add these under Project > Settings > Environment Variables, then redeploy: `DATABASE_URL`, `SIE_API_KEY`,
+`GEMINI_API_KEY` and, optionally, `ANTHROPIC_API_KEY`.
+
+**`DATABASE_URL` is required on Vercel.** Vercel runs many short-lived copies of the app, each with its own
+`/tmp`, so logins and orders kept in files would exist on one copy only. Without it the hosted app shows
+"No shop database" instead of running. Use Supabase's **Transaction pooler** string (Connect > Transaction pooler,
+port 6543): serverless functions open many connections, and the direct or session connection runs out of them.
+Run the app locally with demo data if you don't have a database.
 
 ## The five demo cases
 
