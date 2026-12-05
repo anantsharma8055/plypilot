@@ -1,0 +1,42 @@
+[
+  {
+    "file": "1_cutlist_chit.jpg",
+    "customer_id": "C001",
+    "format": "photo",
+    "language": "hi-Latn",
+    "shows": "handwritten cut list -> sheet layout -> BOM -> quote; messy brand 'Kalptru'",
+    "expect": "ready_for_approval"
+  },
+  {
+    "file": "2_voice_note_hindi.m4a",
+    "customer_id": "C005",
+    "format": "voice",
+    "language": "hi",
+    "shows": "Hindi voice note; misspoken brand matched",
+    "expect": "ready_for_approval"
+  },
+  {
+    "file": "3_purchase_order.pdf",
+    "customer_id": "C002",
+    "format": "pdf",
+    "language": "en",
+    "shows": "PDF PO; one line short on stock -> partial with substitute",
+    "expect": "partial"
+  },
+  {
+    "file": "4_whatsapp_ambiguous.txt",
+    "customer_id": "C005",
+    "format": "text",
+    "language": "hi-Latn",
+    "shows": "'18mm commercial' fits 3 brands -> asks instead of guessing",
+    "expect": "needs_clarification"
+  },
+  {
+    "file": "5_whatsapp_credit_hold.txt",
+    "customer_id": "C003",
+    "format": "text",
+    "language": "hi",
+    "shows": "bill 47 days overdue -> held by credit rule, Hindi reply",
+    "expect": "hold"
+  }
+]

@@ -1,0 +1,24 @@
+{"id": "e01", "customer_id": "C005", "text": "Bhai 18mm commercial ke 10 sheet bhej dena", "decision": "needs_clarification", "lines": [{"expect": "ambiguous"}]}
+{"id": "e02", "customer_id": "C001", "text": "bhai 18mm commercial 10 sheet bhejo", "decision": "ready_for_approval", "lines": [{"sku": "PLY-SHK-MR-18-8X4", "qty": 10}]}
+{"id": "e03", "customer_id": "C005", "text": "kalpataru marine 12mm 5 sheet", "decision": "ready_for_approval", "lines": [{"sku": "PLY-KAL-BWP-12-8X4", "qty": 5}]}
+{"id": "e04", "customer_id": "C005", "text": "kalptaru bwp 18 mm 6 sheets aur soft close hinge 24 pc", "decision": "ready_for_approval", "lines": [{"sku": "PLY-KAL-BWP-18-8X4", "qty": 6}, {"sku": "HNG-SC-35", "qty": 24}]}
+{"id": "e05", "customer_id": "C002", "text": "Please send 15 sheets of 18mm Shaktiman commercial and 4 sheets 6mm Sagar commercial", "decision": "ready_for_approval", "lines": [{"sku": "PLY-SHK-MR-18-8X4", "qty": 15}, {"sku": "PLY-SAG-MR-6-8X4", "qty": 4}]}
+{"id": "e06", "customer_id": "C002", "text": "Need 18mm century bwp 10 sheets", "decision": "unavailable", "lines": [{"expect": "not_found"}]}
+{"id": "e07", "customer_id": "C003", "text": "सलीम भाई: 12mm शक्तिमान कमर्शियल 10 शीट चाहिए", "decision": "hold", "lines": [{"sku": "PLY-SHK-MR-12-8X4", "qty": 10}]}
+{"id": "e08", "customer_id": "C001", "text": "कल्पतरु मरीन 18 एमएम के 8 शीट भेज दो", "decision": "ready_for_approval", "lines": [{"sku": "PLY-KAL-BWP-18-8X4", "qty": 8}]}
+{"id": "e09", "customer_id": "C005", "text": "shaktimaan bwp 18mm 10 sheet", "decision": "partial", "lines": [{"sku": "PLY-SHK-BWP-18-8X4", "qty": 10}]}
+{"id": "e10", "customer_id": "C001", "text": "fevicol 2 can aur handle 10 pc", "decision": "ready_for_approval", "lines": [{"sku": "ADH-FV-5", "qty": 2}, {"sku": "HDL-SS-128", "qty": 10}]}
+{"id": "e11", "customer_id": "C002", "text": "telescopic channel 20 inch 6 pair", "decision": "ready_for_approval", "lines": [{"sku": "CH-TEL-20", "qty": 6}]}
+{"id": "e12", "customer_id": "C005", "text": "sagar 18mm bwr 5 sheet", "decision": "ready_for_approval", "lines": [{"sku": "PLY-SAG-BWR-18-8X4", "qty": 5}]}
+{"id": "e13", "customer_id": "C001", "text": "18mm shaktiman commercial 7x4 ke 4 sheet", "decision": "ready_for_approval", "lines": [{"sku": "PLY-SHK-MR-18-7X4", "qty": 4}]}
+{"id": "e14", "customer_id": "C001", "text": "safed laminate 6 sheet aur liner 6 sheet", "decision": "ready_for_approval", "lines": [{"sku": "LAM-1MM-WHT", "qty": 6}, {"sku": "LAM-08-LINER", "qty": 6}]}
+{"id": "e15", "customer_id": "C005", "text": "laminate 4 sheet", "decision": "needs_clarification", "lines": [{"expect": "ambiguous"}]}
+{"id": "e16", "customer_id": "C001", "text": "18mm bwp kalpataru\nshutter 720x450 - 4 nos\nside 720x560 - 2 nos\nshelf 860x540 - 2 nos", "decision": "needs_clarification", "note": "edge band colour not given: should ask", "lines": [{"sku": "PLY-KAL-BWP-18-8X4", "qty": 2}, {"expect": "ambiguous"}, {"sku": "HNG-SC-35", "qty": 8}, {"sku": "HDL-SS-128", "qty": 4}]}
+{"id": "e17", "customer_id": "C002", "text": "18mm commercial shaktiman\nside 2100x560 - 2 nos\nshelf 900x540 - 5 nos\nback 2100x900 - 1 nos\nwhite patti", "decision": "ready_for_approval", "lines": [{"sku": "PLY-SHK-MR-18-8X4", "qty": 3}, {"sku": "EB-22-WHT"}]}
+{"id": "e18", "customer_id": "C001", "text": "16mm kalpataru marine 10 sheet", "decision": "partial", "lines": [{"sku": "PLY-KAL-BWP-16-8X4", "qty": 10}]}
+{"id": "e19", "customer_id": "C004", "text": "6mm sagar commercial 2 sheet", "decision": "ready_for_approval", "lines": [{"sku": "PLY-SAG-MR-6-8X4", "qty": 2}]}
+{"id": "e20", "customer_id": "C001", "text": "25mm marine 4 sheet", "decision": "unavailable", "lines": [{"expect": "not_found"}]}
+{"id": "e21", "customer_id": "C005", "text": "kabza 30 pc", "decision": "needs_clarification", "lines": [{"expect": "ambiguous"}]}
+{"id": "e22", "customer_id": "C001", "text": "walnut patti 50 meter", "decision": "ready_for_approval", "lines": [{"sku": "EB-22-WAL", "qty": 50}]}
+{"id": "e23", "customer_id": "C001", "text": "bhai 12 wala marine 20 sheet chahiye", "decision": "ready_for_approval", "lines": [{"sku": "PLY-KAL-BWP-12-8X4", "qty": 20}]}
+{"id": "e24", "customer_id": "C002", "text": "Kindly quote 9mm Shaktiman MR 8x4, 10 nos", "decision": "ready_for_approval", "lines": [{"sku": "PLY-SHK-MR-9-8X4", "qty": 10}]}

@@ -1,0 +1,19 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments
+.venv
+app/data/orders/
+app/data/uploads/
+app/data/learned_aliases.json
+.env
+app/data/catalogue.json
+app/data/settings.json
+app/data/customers.json
+.claude/
+.DS_Store
