@@ -8,12 +8,13 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
 <link rel="stylesheet" href="/static/styles.css">
 </head>
-<body>
+<body class="booting">
+<div id="auth"></div>
 <aside class="sidebar">
   <div class="logo"><div class="logo-mark" id="logo-mark"></div><span>PlyPilot</span></div>
   <nav class="nav" id="nav"></nav>
   <div class="sb-foot">
-    <div class="me"><div class="avatar" id="me-av">AS</div><div><b id="me-name">Anil Sharma</b><span>Owner</span></div></div>
+    <div class="me" title="Your profile and sign out"><div class="avatar" id="me-av"></div><div><b id="me-name"></b><span id="me-role"></span></div></div>
     <div class="powered" title="Reading, matching and safety checks run on Superlinked Inference Engine"><i id="sie-dot"></i><span id="sie-label">Powered by SIE</span></div>
     <div class="powered" id="data-row" style="margin-top:4px"><i id="data-dot"></i><span id="data-label">Demo data</span></div>
   </div>
@@ -23,7 +24,7 @@
     <div class="store" id="store"><div class="dot">SP</div><span id="store-name">Sharma Plywood &amp; Hardware</span><svg class="i" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></div>
     <div class="sp"></div>
     <button class="icon-btn" id="bell" title="Notifications"><svg class="i" viewBox="0 0 24 24"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg><span class="badge" id="bell-n" hidden></span></button>
-    <div class="avatar" id="top-av" title="Profile">AS</div>
+    <div class="avatar" id="top-av" title="Your profile and sign out"></div>
     <div class="dropdown" id="notes"></div>
   </header>
   <main id="view"></main>

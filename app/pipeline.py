@@ -448,7 +448,7 @@ def approve(oid: str, approver: str, message_index: int | None = None) -> dict:
     return r
 
 
-def send_unpriced(oid: str) -> dict:
+def send_unpriced(oid: str, by: str = "dealer") -> dict:
     """Messages that commit no money and passed the guard may go out without approval."""
     r = load(oid)
     for m in r["messages"]:
@@ -458,5 +458,6 @@ def send_unpriced(oid: str) -> dict:
             r.setdefault("outbox", []).append(dict(m))
     if r["decision"] == "needs_clarification" and r["status"] == "pending":
         r["status"] = "awaiting_customer"
+    _audit(r, "sent", by)
     save(r)
     return r

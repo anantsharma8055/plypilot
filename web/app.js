@@ -50,9 +50,11 @@ const icon = (n, cls = "i") => `<svg class="${cls}" viewBox="0 0 24 24">${P[n] |
 
 async function api(path, opts = {}) {
   const o = { ...opts };
-  if (o.json !== undefined) { o.body = JSON.stringify(o.json); o.headers = { "Content-Type": "application/json" }; delete o.json; }
+  o.headers = { "X-PlyPilot": "1", ...(o.headers || {}) };
+  if (o.json !== undefined) { o.body = JSON.stringify(o.json); o.headers["Content-Type"] = "application/json"; delete o.json; }
   const res = await fetch(path, o);
   const data = await res.json().catch(() => ({}));
+  if (res.status === 401 && !path.startsWith("/api/auth/")) { showAuth(); throw new Error("Signed out"); }
   if (!res.ok) throw new Error(data.detail ? (typeof data.detail === "string" ? data.detail : JSON.stringify(data.detail)) : res.statusText);
   return data;
 }
@@ -84,14 +86,15 @@ const srcTag = s => { const [t, i] = SRC[s] || [s, "file"]; return `<span class=
 const LANG = { en: "English", "hi-Latn": "Hinglish", hi: "Hindi", mr: "Marathi", other: "Other" };
 
 // ------------------------------------------------------------------ state
-let META = null, CAT = [], BY = {}, ME = { name: "Anil Sharma" };
+let META = null, CAT = [], BY = {}, ME = null;
+const isOwner = () => ME && ME.role === "owner";
 async function loadCatalogue() { CAT = await api("/api/catalogue"); BY = Object.fromEntries(CAT.map(p => [p.sku, p])); }
 const customer = id => META.customers.find(c => c.id === id);
 
 // ------------------------------------------------------------------ shell
 const NAV = [["home", "Home"], ["orders", "Orders"], ["catalogue", "Catalogue"], ["inventory", "Inventory"], ["settings", "Settings"]];
 function drawNav(active, pendingCount = 0) {
-  $("#nav").innerHTML = NAV.map(([k, t]) => `<a href="#/${k}" class="${k === active ? "active" : ""}">${icon(k)}<span>${t}</span>${
+  $("#nav").innerHTML = NAV.filter(([k]) => k !== "settings" || isOwner()).map(([k, t]) => `<a href="#/${k}" class="${k === active ? "active" : ""}">${icon(k)}<span>${t}</span>${
     k === "orders" && pendingCount ? `<em class="count">${pendingCount}</em>` : ""}</a>`).join("");
 }
 async function refreshBadges(active) {
@@ -107,7 +110,7 @@ async function refreshBadges(active) {
 }
 $("#bell").onclick = e => { e.stopPropagation(); $("#notes").classList.toggle("open"); };
 document.addEventListener("click", e => { if (!e.target.closest("#notes")) $("#notes").classList.remove("open"); });
-$("#store").onclick = () => location.hash = "#/settings";
+$("#store").onclick = () => { if (isOwner()) location.hash = "#/settings"; };
 $("#logo-mark").innerHTML = icon("sheets");
 
 // ------------------------------------------------------------------ router
@@ -124,7 +127,7 @@ async function route() {
     else if (p === "orders") await renderOrders();
     else if (p === "catalogue") await renderCatalogue();
     else if (p === "inventory") await renderInventory();
-    else if (p === "settings") await renderSettings();
+    else if (p === "settings" && isOwner()) await renderSettings();
     else await renderHome();
   } catch (e) {
     view.innerHTML = `<div class="page"><div class="card empty">${icon("alert")}<div>${esc(e.message)}</div></div></div>`;
@@ -513,12 +516,13 @@ function actionBar(r) {
   else if (!canApprove(r)) {
     const n = r.lines.filter(l => ["needs_clarification", "needs_qty", "not_found"].includes(l.status)).length;
     hint = `<span class="hint">${icon("info")}${n ? `Resolve ${n} item${n > 1 ? "s" : ""} or ask the customer before approving` : "Nothing to quote yet"}</span>`;
-  } else hint = `<span class="hint">${r.quote.lines.length} items · <b style="color:var(--text);margin-left:4px">${money(r.quote.grand_total)}</b>&nbsp;incl. GST</span>`;
+  } else if (!ME.can_approve) hint = `<span class="hint">${icon("info")}Ready for an owner or approver to send · ${money(r.quote.grand_total)}</span>`;
+  else hint = `<span class="hint">${r.quote.lines.length} items · <b style="color:var(--text);margin-left:4px">${money(r.quote.grand_total)}</b>&nbsp;incl. GST</span>`;
   const done = r.status === "approved";
   return `<div class="actions">${hint}<div class="sp"></div>
     <button class="btn" id="aClar" ${done ? "disabled" : ""}>${icon("msg")}Request Clarification</button>
     <button class="btn ghost" id="aDraft" ${done ? "disabled" : ""}>${icon("save")}Save Draft</button>
-    <button class="btn primary" id="aApprove" ${canApprove(r) ? "" : "disabled"}>${icon("check")}Approve Quote</button></div>`;
+    <button class="btn primary" id="aApprove" ${canApprove(r) && ME.can_approve ? "" : "disabled"} ${ME.can_approve ? "" : `title="You can't approve quotes. The owner can allow it in Settings › Team."`}>${icon("check")}Approve Quote</button></div>`;
 }
 
 let busy = false;
@@ -605,15 +609,13 @@ function pickProduct({ title, hint = "", kind = null, query = "" }) {
 
 function approveModal() {
   const r = CUR, cu = customer(r.customer.id), quote = r.messages.find(m => m.type === "quote");
-  const approvers = META.settings.team.members.filter(m => m.can_approve);
   const m = openModal(`<div class="modal-h"><div><h3>Approve and send this quote?</h3><p>It goes to ${esc(cu.name)} on WhatsApp${cu.phone ? ` (${esc(cu.phone)})` : ""}. Prices are fixed once sent.</p></div></div>
     <div class="modal-b">
       <div class="confirm-total"><span class="muted">${r.quote.lines.length} items · incl. GST ${money(r.quote.gst)}</span><b>${money(r.quote.grand_total, true)}</b></div>
       ${r.decision === "partial" ? `<div class="alert amber" style="margin-bottom:14px">${icon("alert")}<div>Items that are short are quoted at the quantity in stock, and the customer is told.</div></div>` : ""}
       <label class="f">Message the customer will get (${LANG[r.language] || r.language})</label>
       <div class="msg-prev" style="max-height:200px;overflow:auto">${esc(quote ? quote.text : "")}</div>
-      <div class="field" style="margin-top:14px;margin-bottom:0"><label class="f">Approved by</label>
-        <select class="select" id="approver">${approvers.map(a => `<option ${a.name === ME.name ? "selected" : ""}>${esc(a.name)}</option>`).join("")}</select></div>
+      <div class="row small" style="margin-top:14px;gap:8px">${avatar(ME.name)}<span>Approving as <b>${esc(ME.name)}</b>. Your name goes on the quote's record.</span></div>
       <div id="aerr"></div>
     </div>
     <div class="modal-f"><span class="tiny muted" style="display:flex;gap:6px;align-items:center">${icon("shield")}A final safety check runs before it's sent</span><div class="sp"></div>
@@ -622,7 +624,7 @@ function approveModal() {
   $("#doApprove").onclick = async () => {
     const b = $("#doApprove"); b.disabled = true; b.innerHTML = "Checking & sending…";
     try {
-      CUR = await api(`/api/orders/${r.id}/approve`, { method: "POST", json: { approver: $("#approver").value } });
+      CUR = await api(`/api/orders/${r.id}/approve`, { method: "POST", json: {} });
       closeModal(); drawReview(); toast(`Quote sent to ${cu.name.split(" (")[0]}`); refreshBadges("orders");
     } catch (e) {
       $("#aerr").innerHTML = `<div class="err">${esc(e.message)}</div>`; b.disabled = false; b.innerHTML = `${icon("send")}Approve & Send`;
@@ -690,7 +692,7 @@ async function renderCatalogue() {
   const groups = ["All", "Plywood", "Laminates", "Hardware", "Others"];
   $("#view").innerHTML = `<div class="page">
     <div class="page-head"><div><h1>Catalogue</h1><p>${CAT.length} products. PlyPilot matches what customers say against these names and the words in “also called”.</p></div>
-      <div class="sp"></div><button class="btn primary" id="addP">${icon("plus")}Add Product</button></div>
+      <div class="sp"></div><button class="btn primary owner-only" id="addP">${icon("plus")}Add Product</button></div>
     <div class="card"><div class="toolbar"><div class="search">${icon("search")}<input class="input" id="cq" placeholder="Search name, SKU, size…" value="${esc(CF.q)}"></div>
       <div class="sp" style="flex:1"></div><div class="tabs" id="ctabs"></div></div><div id="ctable"></div></div></div>`;
   const draw = () => {
@@ -703,7 +705,7 @@ async function renderCatalogue() {
       ${list.map(p => `<tr><td class="name"><b>${esc(p.name)}</b><small>${p.aliases?.length ? "Also called: " + esc(p.aliases.slice(0, 4).join(", ")) : esc(p.display_group)}</small></td>
         <td class="mono muted">${p.sku}</td><td>${p.thickness_mm ? p.thickness_mm + " mm" : "—"}</td><td class="small">${esc(p.display_dims)}</td><td>${esc(p.unit)}</td>
         <td class="num"><b style="font-weight:550">${money(p.rate, p.rate % 1 !== 0)}</b>${p.rate_per_sqft ? `<div class="tiny muted">${money(p.rate_per_sqft)}/sq ft</div>` : ""}</td>
-        <td class="num"><button class="btn sm" data-edit="${p.sku}">${icon("edit")}Edit</button></td></tr>`).join("")}</tbody></table>`
+        <td class="num"><button class="btn sm owner-only" data-edit="${p.sku}">${icon("edit")}Edit</button></td></tr>`).join("")}</tbody></table>`
       : `<div class="empty">${icon("search")}<div>No products match. Try a different word or <button class="link" id="addP2">add a product</button>.</div></div>`;
     $$("[data-edit]").forEach(b => b.onclick = () => productModal(BY[b.dataset.edit]));
     $("#addP2") && ($("#addP2").onclick = () => productModal(null));
@@ -851,7 +853,7 @@ let SSEC = "business";
 async function renderSettings() {
   const [s, customers] = await Promise.all([api("/api/settings"), api("/api/customers")]);
   META.settings = s; META.customers = customers;
-  const secs = [["business", "Business details"], ["pricing", "Pricing & tax"], ["credit", "Customer credit"], ["language", "Language"], ["team", "Team & approval"], ["stock", "Inventory alerts"]];
+  const secs = [["business", "Business details"], ["pricing", "Pricing & tax"], ["credit", "Customer credit"], ["language", "Language"], ["team", "Team & sign-in"], ["stock", "Inventory alerts"]];
   $("#view").innerHTML = `<div class="page"><div class="page-head"><div><h1>Settings</h1><p>The rules PlyPilot follows. Changes apply to the next quote.</p></div></div>
     <div class="settings"><nav class="subnav">${secs.map(([k, t]) => `<button class="${SSEC === k ? "on" : ""}" data-s="${k}">${t}</button>`).join("")}</nav><div id="spane"></div></div></div>`;
   $$(".subnav button").forEach(b => b.onclick = () => { SSEC = b.dataset.s; renderSettings(); });
@@ -908,25 +910,50 @@ async function renderSettings() {
       <p class="small muted" style="margin:0">With the recommended option, a Hindi voice note gets a Hindi reply and an English PO gets an English one. Short chits with no language of their own use the customer's usual language.</p>`);
     $("#ssave").onclick = () => save({ language: { reply: $("#lr").value } });
   } else if (SSEC === "team") {
-    const members = s.team.members;
-    pane.innerHTML = card("Team & approval", "Who can send quotes. PlyPilot prepares; a person approves.", `
-      <div class="setting-row"><div class="t"><b>Every quote needs a person's approval</b><span>Anything with a price or amount waits for someone on this list. This can't be turned off.</span></div>
+    const team = await api("/api/team");
+    pane.innerHTML = card("Team & sign-in", "Everyone signs in with their own username and password. Approvals are recorded under the person who approved.", `
+      <div class="setting-row"><div class="t"><b>Every quote needs a person's approval</b><span>Anything with a price or amount waits for an owner or someone allowed to approve. This can't be turned off.</span></div>
         <label class="switch" title="Always on"><input type="checkbox" checked disabled><i style="opacity:.6"></i></label></div>
       <div class="setting-row"><div class="t"><b>Questions to customers go out after a safety check</b><span>They contain no prices, so they don't need approval.</span></div>
         <label class="switch"><input type="checkbox" checked disabled><i style="opacity:.6"></i></label></div>
-      <div class="hr"></div><h4 style="margin:14px 0 10px">Team</h4>
-      <table class="table"><thead><tr><th>Name</th><th>Role</th><th>Can approve quotes</th><th></th></tr></thead><tbody id="tm">
-      ${members.map((m, i) => `<tr><td><b style="font-weight:550">${esc(m.name)}</b></td><td class="muted">${esc(m.role)}</td><td>${sw("ca" + i, m.can_approve)}</td>
-        <td class="num">${i ? `<button class="btn ghost sm" data-rm="${i}">${icon("x")}</button>` : ""}</td></tr>`).join("")}</tbody></table>
-      <div class="row" style="margin-top:12px"><input class="input" id="tn" placeholder="Name" style="max-width:200px"><input class="input" id="tr" placeholder="Role, e.g. Counter staff" style="max-width:220px">
-        <button class="btn" id="tadd">${icon("plus")}Add member</button></div>`);
-    const collect = () => members.map((m, i) => ({ ...m, can_approve: $("#ca" + i).checked }));
-    $("#tadd").onclick = () => { const n = $("#tn").value.trim(); if (n) save({ team: { members: [...collect(), { name: n, role: $("#tr").value.trim() || "Staff", can_approve: false }] } }, renderSettings); };
-    $$("[data-rm]").forEach(b => b.onclick = () => save({ team: { members: collect().filter((_, i) => i !== +b.dataset.rm) } }, renderSettings));
-    $("#ssave").onclick = () => {
-      const next = collect();
-      if (!next.some(m => m.can_approve)) { toast("At least one person must be able to approve quotes"); return; }
-      save({ team: { members: next } });
+      <div class="hr"></div><h4 style="margin:14px 0 4px">Team</h4>
+      <p class="small muted" style="margin:0 0 10px">Owners manage the team, prices, customers and settings. Staff handle orders and stock, and approve quotes only if you allow it.</p>
+      <table class="table team-t"><thead><tr><th>Name</th><th>Username</th><th>Role</th><th>Can approve</th><th>Can sign in</th><th></th></tr></thead><tbody>
+      ${team.map(u => `<tr data-u="${esc(u.username)}"><td class="name"><b>${esc(u.name)}${u.username === ME.username ? ` <span class="small muted" style="font-weight:400">(you)</span>` : ""}</b>${u.title ? `<small>${esc(u.title)}</small>` : ""}</td>
+        <td class="mono small">${esc(u.username)}</td>
+        <td><select class="select" data-f="role" style="width:110px;height:32px" ${u.username === ME.username ? "disabled" : ""}><option value="owner" ${u.role === "owner" ? "selected" : ""}>Owner</option><option value="staff" ${u.role === "staff" ? "selected" : ""}>Staff</option></select></td>
+        <td>${u.role === "owner" ? `<span class="small muted">Always</span>` : sw("ap-" + u.username, u.can_approve).replace('type="checkbox"', 'type="checkbox" data-f="can_approve"')}</td>
+        <td>${u.username === ME.username ? `<span class="small muted">Yes</span>` : sw("ac-" + u.username, u.active).replace('type="checkbox"', 'type="checkbox" data-f="active"')}</td>
+        <td class="num" style="white-space:nowrap"><button class="btn sm" data-pw>Reset password</button>${u.username === ME.username ? "" : `<button class="btn ghost sm danger" data-del title="Remove">${icon("x")}</button>`}</td></tr>`).join("")}</tbody></table>
+      <div class="hr"></div><h4 style="margin:14px 0 10px">Add a team member</h4>
+      <div class="grid3"><div class="field"><label class="f">Name</label><input class="input" id="nn" placeholder="e.g. Vikas Kumar"></div>
+        <div class="field"><label class="f">Username</label><input class="input" id="nu" placeholder="e.g. vikas" autocomplete="off"></div>
+        <div class="field"><label class="f">Job title (optional)</label><input class="input" id="nt" placeholder="e.g. Counter staff"></div></div>
+      <div class="grid3"><div class="field"><label class="f">Role</label><select class="select" id="nr"><option value="staff">Staff</option><option value="owner">Owner</option></select></div>
+        <div class="field"><label class="f">First password (they can change it)</label><input class="input" id="np" type="password" autocomplete="new-password" placeholder="At least 8 characters"></div>
+        <div class="field"><label class="f">Can approve quotes</label><div style="padding-top:6px">${sw("na", false)}</div></div></div>
+      <div id="terr"></div>
+      <button class="btn primary" id="tadd">${icon("plus")}Add member</button>`, false);
+    const rowUser = el => el.closest("tr").dataset.u;
+    const putMember = async (u, body, msg) => {
+      try { await api(`/api/team/${encodeURIComponent(u)}`, { method: "PUT", json: body }); toast(msg || "Saved"); }
+      catch (e) { toast(e.message); }
+      renderSettings();
+    };
+    $$("#spane [data-f]").forEach(el => el.onchange = () => putMember(rowUser(el), { [el.dataset.f]: el.type === "checkbox" ? el.checked : el.value }));
+    $$("#spane [data-pw]").forEach(b => b.onclick = () => passwordModal(rowUser(b)));
+    $$("#spane [data-del]").forEach(b => b.onclick = async () => {
+      const u = rowUser(b);
+      if (!confirm(`Remove ${u}? They won't be able to sign in. Their name stays on orders they handled.`)) return;
+      try { await api(`/api/team/${encodeURIComponent(u)}`, { method: "DELETE" }); toast("Removed"); } catch (e) { toast(e.message); }
+      renderSettings();
+    });
+    $("#tadd").onclick = async () => {
+      try {
+        await api("/api/team", { method: "POST", json: { name: $("#nn").value, username: $("#nu").value, title: $("#nt").value,
+          role: $("#nr").value, password: $("#np").value, can_approve: $("#na").checked } });
+        toast("Team member added. Give them their username and password."); renderSettings();
+      } catch (e) { $("#terr").innerHTML = `<div class="err" style="margin:0 0 12px">${esc(e.message)}</div>`; }
     };
   } else if (SSEC === "stock") {
     pane.innerHTML = card("Inventory alerts", "When free stock falls below these levels, the product is flagged as low. You can set a level per product in Inventory.", `
@@ -940,16 +967,98 @@ function applyBusiness() {
   const s = META.settings;
   $("#store-name").textContent = s.business.name;
   $(".store .dot").textContent = s.business.name.split(/\s+/).slice(0, 2).map(w => w[0]).join("").toUpperCase();
-  const owner = s.team.members[0];
-  if (owner) {
-    ME.name = owner.name;
-    const ini = owner.name.split(/\s+/).map(w => w[0]).slice(0, 2).join("").toUpperCase();
-    $("#me-name").textContent = owner.name; $("#me-av").textContent = ini; $("#top-av").textContent = ini;
-  }
+}
+const initials = n => (n || "?").split(/\s+/).filter(Boolean).map(w => w[0]).slice(0, 2).join("").toUpperCase();
+const avatar = n => `<div class="avatar" style="width:26px;height:26px;font-size:11px">${esc(initials(n))}</div>`;
+function applyMe() {
+  $("#me-name").textContent = ME.name; $("#me-role").textContent = ME.title || (ME.role === "owner" ? "Owner" : "Staff");
+  $("#me-av").textContent = initials(ME.name); $("#top-av").textContent = initials(ME.name);
+  document.body.classList.toggle("staff", !isOwner());
 }
 
+// ------------------------------------------------------------------ sign-in, profile
+function showAuth(state = {}) {
+  document.body.classList.remove("booting");
+  document.body.classList.add("signed-out");
+  closeModal();
+  const setup = state.setup_needed;
+  const shop = esc(state.business || "your shop");
+  $("#auth").innerHTML = `<form class="auth-card" id="authf" autocomplete="on">
+    <div class="logo" style="padding:0 0 18px"><div class="logo-mark">${icon("sheets")}</div><span>PlyPilot</span></div>
+    ${setup ? `<h2>Set up your owner login</h2><p class="muted small">First time here. Create the owner account for ${shop}. You can add your team after this.</p>
+      <div class="field"><label class="f">Your name</label><input class="input" id="an" autocomplete="name" required></div>`
+      : `<h2>Sign in</h2><p class="muted small">${shop}</p>`}
+    <div class="field"><label class="f">Username</label><input class="input" id="au" autocomplete="username" autocapitalize="none" required></div>
+    <div class="field"><label class="f">Password</label><input class="input" id="ap" type="password" autocomplete="${setup ? "new-password" : "current-password"}" required></div>
+    ${setup ? `<div class="field"><label class="f">Confirm password</label><input class="input" id="ap2" type="password" autocomplete="new-password" required></div>` : ""}
+    <div id="aerr2"></div>
+    <button class="btn primary lg" style="width:100%;margin-top:6px" type="submit">${setup ? "Create owner login" : "Sign in"}</button>
+    ${setup ? "" : `<p class="tiny muted" style="margin:14px 0 0;text-align:center">Forgot your password? Ask the shop owner to reset it in Settings › Team.</p>`}
+  </form>`;
+  $(setup ? "#an" : "#au").focus();
+  $("#authf").onsubmit = async e => {
+    e.preventDefault();
+    const err = m => $("#aerr2").innerHTML = `<div class="err" style="margin:0 0 12px">${esc(m)}</div>`;
+    try {
+      let res;
+      if (setup) {
+        if ($("#ap").value !== $("#ap2").value) return err("The two passwords don't match");
+        res = await api("/api/auth/setup", { method: "POST", json: { name: $("#an").value, username: $("#au").value, password: $("#ap").value } });
+      } else res = await api("/api/auth/login", { method: "POST", json: { username: $("#au").value, password: $("#ap").value } });
+      ME = res.user; $("#auth").innerHTML = ""; document.body.classList.remove("signed-out");
+      start();
+    } catch (ex) { err(ex.message); }
+  };
+}
+
+async function signOut() {
+  await api("/api/auth/logout", { method: "POST" }).catch(() => {});
+  location.hash = "#/home"; location.reload();
+}
+
+function profileModal() {
+  const m = openModal(`<div class="modal-h"><div><h3>Your profile</h3><p>Signed in as <span class="mono">${esc(ME.username)}</span> · ${ME.role === "owner" ? "Owner" : "Staff"}${ME.can_approve ? " · can approve quotes" : ""}</p></div><div class="sp"></div><button class="btn ghost sm" data-close>${icon("x")}</button></div>
+    <div class="modal-b">
+      <div class="field"><label class="f">Name shown on orders and approvals</label><input class="input" id="pn" value="${esc(ME.name)}"></div>
+      <div class="hr"></div><h4 style="margin:14px 0 10px">Change password</h4>
+      <div class="field"><label class="f">Current password</label><input class="input" id="pc" type="password" autocomplete="current-password"></div>
+      <div class="grid2"><div class="field"><label class="f">New password</label><input class="input" id="pn1" type="password" autocomplete="new-password" placeholder="At least 8 characters"></div>
+        <div class="field"><label class="f">Confirm new password</label><input class="input" id="pn2" type="password" autocomplete="new-password"></div></div>
+      <p class="tiny muted" style="margin:0">Changing your password signs you out everywhere else.</p>
+      <div id="perr"></div>
+    </div>
+    <div class="modal-f"><button class="btn ghost danger" id="pout">${icon("x")}Sign out</button><div class="sp"></div><button class="btn" data-close>Cancel</button><button class="btn primary" id="psv">${icon("save")}Save</button></div>`);
+  $$("[data-close]", m).forEach(b => b.onclick = closeModal);
+  $("#pout").onclick = signOut;
+  $("#psv").onclick = async () => {
+    const body = { name: $("#pn").value };
+    if ($("#pn1").value || $("#pc").value) {
+      if ($("#pn1").value !== $("#pn2").value) { $("#perr").innerHTML = `<div class="err">The new passwords don't match</div>`; return; }
+      Object.assign(body, { current_password: $("#pc").value, new_password: $("#pn1").value });
+    }
+    try { ME = (await api("/api/auth/me", { method: "PUT", json: body })).user; applyMe(); closeModal(); toast("Profile saved"); }
+    catch (e) { $("#perr").innerHTML = `<div class="err">${esc(e.message)}</div>`; }
+  };
+}
+
+function passwordModal(username) {
+  const m = openModal(`<div class="modal-h"><div><h3>Reset password for ${esc(username)}</h3><p>They'll be signed out and must use the new password. Tell it to them in person.</p></div></div>
+    <div class="modal-b"><div class="field" style="margin:0"><label class="f">New password</label><input class="input" id="rp" type="password" autocomplete="new-password" placeholder="At least 8 characters"></div><div id="rerr"></div></div>
+    <div class="modal-f"><div class="sp"></div><button class="btn" data-close>Cancel</button><button class="btn primary" id="rsv">Set password</button></div>`);
+  $$("[data-close]", m).forEach(b => b.onclick = closeModal);
+  $("#rp").focus();
+  $("#rsv").onclick = async () => {
+    try { await api(`/api/team/${encodeURIComponent(username)}`, { method: "PUT", json: { password: $("#rp").value } }); closeModal(); toast("Password reset"); }
+    catch (e) { $("#rerr").innerHTML = `<div class="err">${esc(e.message)}</div>`; }
+  };
+}
+$(".me").onclick = profileModal;
+$("#top-av").onclick = profileModal;
+
 // ------------------------------------------------------------------ boot
-(async function init() {
+async function start() {
+  document.body.classList.remove("booting");
+  applyMe();
   META = await api("/api/meta");
   await loadCatalogue();
   applyBusiness();
@@ -962,4 +1071,11 @@ function applyBusiness() {
   $("#data-row").title = st.backend === "postgres" ? "Products and stock come from your billing database; orders are saved there too"
     : st.error ? `Couldn't reach the database (${st.error}). Using local files.` : "Set DATABASE_URL in .env to use your shop's database";
   if (!location.hash) location.hash = "#/home"; else route();
+}
+
+(async function init() {
+  const st = await api("/api/auth/state");
+  if (!st.user) return showAuth(st);
+  ME = st.user;
+  start();
 })();

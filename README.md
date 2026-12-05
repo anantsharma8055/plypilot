@@ -122,6 +122,30 @@ uv run python eval/run_eval.py --no-abstain   # baseline that always takes the t
 uv run python demo/reset.py                    # clear local orders, learned aliases and dashboard edits (never touches a database)
 ```
 
+## Sign-in and roles
+
+Everyone signs in with their own username and password; nothing in the app or its API works without it.
+On a fresh install the first screen creates the **owner** login (there is no default password). The owner then
+adds the team in **Settings › Team**.
+
+| | Owner | Staff |
+|---|---|---|
+| Read orders, edit lines, ask customers questions, save drafts | yes | yes |
+| Adjust stock | yes | yes |
+| Approve and send a quote | yes | only if the owner allows it |
+| Prices and products, customers' credit and discounts, settings, team | yes | no |
+
+* Approvals and edits are recorded under the signed-in person's name; nobody can approve as someone else.
+* Passwords are stored as salted scrypt hashes. Sessions are signed HttpOnly cookies that last 14 days.
+  Resetting a password or turning a member off signs them out everywhere.
+* Five wrong passwords in five minutes locks that sign-in for a while. Changes to data also need a custom
+  request header, so another website can't act through a signed-in browser.
+* A member who forgets their password asks the owner to reset it. If the only owner forgets theirs, delete the
+  `users` row in `plypilot_kv` (or `app/data/users.json`) and the setup screen comes back.
+
+**Public deployments:** do the owner setup straight after deploying (or locally, against the same database)
+so nobody else gets to the setup screen first.
+
 ## Deploy on Vercel
 
 Import the repo in Vercel; it finds the FastAPI app in `app/main.py` and installs from `pyproject.toml`/`uv.lock`.

@@ -5,12 +5,12 @@ import json
 import uuid
 from pathlib import Path
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, File, Form, HTTPException, Request, Response, UploadFile
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import db, matcher, pipeline, settings, sie
+from . import auth, db, matcher, pipeline, settings, sie
 from .catalogue import BY_SKU, CATALOGUE, CUSTOMERS, CUSTOMER_BY_ID, DATA_DIR, BRANDS, GRADES, SHEET_SIZES, Product, save_catalogue, save_customers, refresh_stock, ply_name
 from .matcher import learn_alias, clean_query, ply_key
 
@@ -21,6 +21,36 @@ UPLOADS = DATA_DIR / "uploads"
 app = FastAPI(title="PlyPilot", version="0.1.0")
 app.mount("/cases", StaticFiles(directory=CASES), name="cases")
 app.mount("/static", StaticFiles(directory=ROOT / "web"), name="static")
+
+
+PUBLIC_API = {"/api/auth/state", "/api/auth/login", "/api/auth/setup", "/api/auth/logout"}
+
+
+@app.middleware("http")
+async def require_login(request: Request, call_next):
+    """Every API call and uploaded file needs a signed-in team member. Changes also need the
+    X-PlyPilot header, which another site's page can't add without a CORS preflight we never allow."""
+    path = request.url.path
+    if path.startswith("/api/") or path.startswith("/uploads/"):
+        if request.method not in ("GET", "HEAD", "OPTIONS") and request.headers.get("x-plypilot") != "1":
+            return JSONResponse({"detail": "missing X-PlyPilot header"}, status_code=403)
+        if path not in PUBLIC_API:
+            user = auth.user_from_token(request.cookies.get(auth.COOKIE))
+            if user is None:
+                return JSONResponse({"detail": "sign in first"}, status_code=401)
+            request.state.user = user
+    return await call_next(request)
+
+
+def me(request: Request) -> dict:
+    return request.state.user
+
+
+def owner_only(request: Request) -> dict:
+    u = me(request)
+    if u["role"] != "owner":
+        raise HTTPException(403, "only an owner can change this")
+    return u
 
 
 @app.middleware("http")
@@ -46,12 +76,138 @@ def index():
     return FileResponse(ROOT / "web" / "index.html", headers={"Cache-Control": "no-store"})
 
 
+# ---------------------------------------------------------------- sign-in and team
+class LoginIn(BaseModel):
+    username: str
+    password: str
+
+
+class SetupIn(BaseModel):
+    username: str
+    name: str
+    password: str
+
+
+def _set_session(request: Request, response: Response, u: dict) -> None:
+    https = request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https"
+    response.set_cookie(auth.COOKIE, auth.make_token(u), max_age=auth.SESSION_DAYS * 86400, httponly=True,
+                        samesite="lax", secure=https, path="/")
+
+
+@app.get("/api/auth/state")
+def auth_state(request: Request):
+    u = auth.user_from_token(request.cookies.get(auth.COOKIE))
+    return {"setup_needed": auth.setup_needed(), "user": auth.public(u) if u else None,
+            "business": settings.get()["business"]["name"]}
+
+
+@app.post("/api/auth/setup")
+def auth_setup(body: SetupIn, request: Request, response: Response):
+    try:
+        u = auth.setup_owner(username=body.username, name=body.name, password=body.password)
+    except auth.AuthError as e:
+        raise HTTPException(400, str(e))
+    _set_session(request, response, u)
+    return {"user": auth.public(u)}
+
+
+@app.post("/api/auth/login")
+def auth_login(body: LoginIn, request: Request, response: Response):
+    client = request.headers.get("x-forwarded-for", "").split(",")[0].strip() or (request.client.host if request.client else "")
+    try:
+        u = auth.login(body.username, body.password, client)
+    except PermissionError as e:
+        raise HTTPException(429, str(e))
+    except auth.AuthError as e:
+        raise HTTPException(401, str(e))
+    _set_session(request, response, u)
+    return {"user": auth.public(u)}
+
+
+@app.post("/api/auth/logout")
+def auth_logout(response: Response):
+    response.delete_cookie(auth.COOKIE, path="/")
+    return {"ok": True}
+
+
+class MeIn(BaseModel):
+    name: str | None = None
+    current_password: str | None = None
+    new_password: str | None = None
+
+
+@app.put("/api/auth/me")
+def update_me(body: MeIn, request: Request, response: Response):
+    u = me(request)
+    try:
+        if body.new_password:
+            u = auth.change_own_password(u["username"], body.current_password or "", body.new_password)
+            _set_session(request, response, u)  # old sessions end; this one carries on
+        if body.name is not None:
+            u = auth.update_user(u["username"], by=u, name=body.name)
+    except auth.AuthError as e:
+        raise HTTPException(400, str(e))
+    return {"user": auth.public(u)}
+
+
+class MemberIn(BaseModel):
+    username: str | None = None
+    name: str | None = None
+    title: str | None = None
+    role: str | None = None
+    can_approve: bool | None = None
+    active: bool | None = None
+    password: str | None = None
+
+
+@app.get("/api/team")
+def team(request: Request):
+    return auth.users()
+
+
+@app.post("/api/team")
+def add_member(body: MemberIn, request: Request):
+    owner_only(request)
+    try:
+        u = auth.create_user(username=body.username or "", name=body.name or "", password=body.password or "",
+                             role=body.role or "staff", can_approve=bool(body.can_approve), title=body.title or "")
+    except auth.AuthError as e:
+        raise HTTPException(400, str(e))
+    return auth.public(u)
+
+
+@app.put("/api/team/{username}")
+def edit_member(username: str, body: MemberIn, request: Request):
+    by = owner_only(request)
+    try:
+        u = auth.update_user(username, by=by, name=body.name, title=body.title, role=body.role,
+                             can_approve=body.can_approve, active=body.active, password=body.password or None)
+    except KeyError:
+        raise HTTPException(404, "no such team member")
+    except auth.AuthError as e:
+        raise HTTPException(400, str(e))
+    return auth.public(u)
+
+
+@app.delete("/api/team/{username}")
+def remove_member(username: str, request: Request):
+    by = owner_only(request)
+    try:
+        auth.delete_user(username, by=by)
+    except KeyError:
+        raise HTTPException(404, "no such team member")
+    except auth.AuthError as e:
+        raise HTTPException(400, str(e))
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------- data
 @app.get("/api/meta")
-def meta():
+def meta(request: Request):
     manifest = json.loads((CASES / "manifest.json").read_text()) if (CASES / "manifest.json").exists() else []
     return {"sie_mode": sie.mode(), "customers": CUSTOMERS, "cases": manifest,
             "catalogue_size": len(CATALOGUE), "brands": BRANDS, "grades": GRADES, "sheet_sizes": list(SHEET_SIZES),
-            "settings": settings.get(), "storage": db.status()}
+            "settings": settings.get(), "storage": db.status(), "user": auth.public(me(request))}
 
 
 def _refresh() -> None:
@@ -94,7 +250,8 @@ def _catalogue_changed(p: Product, new: bool = False) -> None:
 
 
 @app.post("/api/catalogue")
-def add_product(body: ProductIn):
+def add_product(body: ProductIn, request: Request):
+    owner_only(request)
     if body.group == "Plywood":
         if body.brand not in BRANDS or body.grade not in GRADES or body.size not in SHEET_SIZES or not body.thickness_mm or not body.rate_per_sqft:
             raise HTTPException(400, "plywood needs brand, grade, thickness, size and rate per sq ft")
@@ -123,7 +280,8 @@ def add_product(body: ProductIn):
 
 
 @app.put("/api/catalogue/{sku}")
-def edit_product(sku: str, body: ProductIn):
+def edit_product(sku: str, body: ProductIn, request: Request):
+    owner_only(request)
     p = BY_SKU.get(sku)
     if p is None:
         raise HTTPException(404, "product not found")
@@ -187,7 +345,7 @@ class StockIn(BaseModel):
 
 
 @app.put("/api/inventory/{sku}")
-def update_stock(sku: str, body: StockIn):
+def update_stock(sku: str, body: StockIn, request: Request):
     p = BY_SKU.get(sku)
     if p is None:
         raise HTTPException(404, "product not found")
@@ -207,7 +365,8 @@ def get_settings():
 
 
 @app.put("/api/settings")
-def put_settings(body: dict):
+def put_settings(body: dict, request: Request):
+    owner_only(request)
     return settings.update(body)
 
 
@@ -225,7 +384,8 @@ class CustomerIn(BaseModel):
 
 
 @app.put("/api/customers/{cid}")
-def edit_customer(cid: str, body: CustomerIn):
+def edit_customer(cid: str, body: CustomerIn, request: Request):
+    owner_only(request)
     c = CUSTOMER_BY_ID.get(cid)
     if c is None:
         raise HTTPException(404, "customer not found")
@@ -283,7 +443,6 @@ def get_order(oid: str):
 
 
 class Approval(BaseModel):
-    approver: str
     message_index: int | None = None
 
 
@@ -297,8 +456,11 @@ def _call(fn, *a, **kw):
 
 
 @app.post("/api/orders/{oid}/approve")
-def approve(oid: str, body: Approval):
-    return _call(pipeline.approve, oid, body.approver, body.message_index)
+def approve(oid: str, body: Approval, request: Request):
+    u = me(request)
+    if not auth.public(u)["can_approve"]:
+        raise HTTPException(403, "you can't approve quotes; ask the owner")
+    return _call(pipeline.approve, oid, u["name"], body.message_index)
 
 
 class Edit(BaseModel):
@@ -309,14 +471,15 @@ class Edit(BaseModel):
 
 
 @app.patch("/api/orders/{oid}")
-def edit_order(oid: str, body: Edit):
+def edit_order(oid: str, body: Edit, request: Request):
     """Dealer edits a line, a cut piece or the customer: re-matched, re-priced, re-decided by the same rules."""
-    return _call(pipeline.edit, oid, customer_id=body.customer_id, lines=body.lines, pieces=body.pieces, add=body.add)
+    return _call(pipeline.edit, oid, customer_id=body.customer_id, lines=body.lines, pieces=body.pieces, add=body.add,
+                 by=me(request)["name"])
 
 
 @app.post("/api/orders/{oid}/draft")
-def save_draft(oid: str):
-    return _call(pipeline.save_draft, oid)
+def save_draft(oid: str, request: Request):
+    return _call(pipeline.save_draft, oid, me(request)["name"])
 
 
 class Clarify(BaseModel):
@@ -324,15 +487,15 @@ class Clarify(BaseModel):
 
 
 @app.post("/api/orders/{oid}/clarify")
-def clarify(oid: str, body: Clarify):
+def clarify(oid: str, body: Clarify, request: Request):
     if not body.text.strip():
         raise HTTPException(400, "empty message")
-    return _call(pipeline.send_clarification, oid, body.text)
+    return _call(pipeline.send_clarification, oid, body.text, me(request)["name"])
 
 
 @app.post("/api/orders/{oid}/send")
-def send(oid: str):
-    return _call(pipeline.send_unpriced, oid)
+def send(oid: str, request: Request):
+    return _call(pipeline.send_unpriced, oid, me(request)["name"])
 
 
 class Resolution(BaseModel):

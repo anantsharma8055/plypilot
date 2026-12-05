@@ -17,3 +17,5 @@ app/data/settings.json
 app/data/customers.json
 .claude/
 .DS_Store
+app/data/users.json
+app/data/session_secret

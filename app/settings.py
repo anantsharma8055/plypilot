@@ -18,9 +18,7 @@ DEFAULTS: dict = {
     "tax": {"gst_ply_pct": 18, "gst_hardware_pct": 18, "prices_include_gst": False},
     "credit": {"max_overdue_days": 30, "block_over_limit": True},
     "language": {"reply": "auto", "fallback": "hi-Latn"},
-    "team": {"members": [{"name": "Anil Sharma", "role": "Owner", "can_approve": True},
-                         {"name": "Vikas", "role": "Counter staff", "can_approve": False}],
-             "approval_required": "every_quote"},
+    "team": {"approval_required": "every_quote"},  # members and logins: app/auth.py
     "inventory": {"low_stock_sheets": 10, "low_stock_other": 20},
 }
 
@@ -47,7 +45,10 @@ def get() -> dict:
 
 
 def update(patch: dict) -> dict:
+    patch = {k: v for k, v in (patch or {}).items() if k in DEFAULTS}  # only known sections
+    patch.get("team", {}).pop("members", None)  # the team is managed through logins
     new = _merge(get(), patch)
+    new.get("team", {}).pop("members", None)
     from . import db
     if db.enabled():
         db.kv_set("settings", new)
