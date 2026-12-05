@@ -230,8 +230,15 @@ def _to_wav(data: bytes, filename: str) -> bytes:
     with tempfile.TemporaryDirectory() as d:
         src, dst = Path(d) / f"in.{ext}", Path(d) / "out.wav"
         src.write_bytes(data)
-        if shutil.which("ffmpeg"):
-            cmd = ["ffmpeg", "-loglevel", "error", "-i", str(src), "-ar", "16000", "-ac", "1", str(dst)]
+        ffmpeg = shutil.which("ffmpeg")
+        if not ffmpeg:
+            try:  # pip-installed ffmpeg binary, for hosts without one (Vercel)
+                import imageio_ffmpeg
+                ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
+            except Exception:  # noqa: BLE001
+                ffmpeg = None
+        if ffmpeg:
+            cmd = [ffmpeg, "-loglevel", "error", "-i", str(src), "-ar", "16000", "-ac", "1", str(dst)]
         elif shutil.which("afconvert"):
             cmd = ["afconvert", "-f", "WAVE", "-d", "LEI16@16000", "-c", "1", str(src), str(dst)]
         else:

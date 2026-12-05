@@ -370,6 +370,22 @@ function cutCard(r, locked) {
     <div class="card-b">${groups}<ul class="working">${r.bom.working.map(w => `<li>${esc(w)}</li>`).join("")}</ul></div></div>`;
 }
 
+// What the Superlinked Inference Engine did for this order, from the pipeline's trace.
+const SIE_STAGES = { ocr: "Read the photo", transcribe: "Transcribe voice note", pdf: "Parse PDF order", ner: "Pull out sizes & quantities",
+  embed: "Search catalogue & aliases", rerank: "Score matches (confidence)", translate: "Translate reply for checking", classify: "Safety-check reply" };
+function sieCard(r) {
+  const steps = (r.trace || []).filter(t => SIE_STAGES[t.stage] && t.model);
+  if (!steps.length) return "";
+  const by = {};
+  for (const t of steps) { const k = t.stage + "|" + t.model; (by[k] ||= { ...t, calls: 0, ms: 0 }).calls++; by[k].ms += t.ms || 0; }
+  const live = steps.some(t => t.mode === "sie");
+  const rows = Object.values(by).map(t => `<div class="check"><span class="ico ${t.mode === "sie" ? "ok" : "warn"}">${icon(t.mode === "sie" ? "check" : "alert")}</span>
+    <div style="flex:1"><b>${SIE_STAGES[t.stage]}</b><span><code>${esc(t.model)}</code> · ${t.calls} call${t.calls > 1 ? "s" : ""} · ${Math.round(t.ms)} ms</span></div></div>`).join("");
+  return `<div class="card"><div class="card-h">${icon("shield")}<h3>Models used</h3><div class="sp"></div>
+    <span class="pill ${live ? "green" : "amber"}">${live ? "Superlinked SIE" : "Offline stand-ins"}</span></div>
+    <div class="card-b" style="padding-top:6px;padding-bottom:6px">${rows}</div></div>`;
+}
+
 function checksCard(r) {
   const live = r.lines.filter(l => l.status !== "removed");
   const open = live.filter(l => !l.sku).length;
@@ -477,6 +493,7 @@ function drawReview() {
         ${firstMsg ? `<div class="card"><div class="card-h">${icon("msg")}<h3>Reply to customer</h3><div class="sp"></div><span class="tag">${LANG[r.language] || r.language}</span></div>
           <div class="card-b"><div class="msg-prev">${esc(firstMsg.text)}</div>
           <div class="tiny muted" style="margin-top:8px">${firstMsg.commits_money ? "Quotes go out only after you approve." : "Questions go out after a safety check. No prices are promised."}</div></div></div>` : ""}
+        ${sieCard(r)}
         ${(r.outbox || []).length ? `<div class="card"><div class="card-h">${icon("send")}<h3>Sent</h3></div><div class="card-b" style="padding-top:6px">
           ${r.outbox.map(m => `<div class="check"><span class="ico ok">${icon("check")}</span><div><b>${{ quote: "Quote", clarify: "Question", hold: "Credit hold message", not_found: "Not-stocked note" }[m.type] || m.type}</b>
             <span>${when(m.sent_at)}${m.approved_by ? ` · approved by ${esc(m.approved_by)}` : ""}</span></div></div>`).join("")}</div></div>` : ""}

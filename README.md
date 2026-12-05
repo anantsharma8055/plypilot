@@ -43,16 +43,24 @@ input ─► read (SIE: OCR / Whisper / docling) ─► interpret (Gemini or Cla
 
 ## SIE usage
 
-| Capability | Model (configurable in `app/sie.py`) | Used for |
+Every specialist model runs on the Superlinked Inference Engine through the `sie-sdk` client in
+[`app/sie.py`](app/sie.py), using `encode`, `score`, `extract` and `generate`. Gemini (or Claude) only turns
+the text that SIE read into a structured order; finding, scoring, reading and checking are SIE's job.
+
+| Step in the order flow | SIE call · model | Called from |
 |---|---|---|
-| Embeddings | `BAAI/bge-m3` | brand, grade and hardware alias retrieval (multilingual; matches Devanagari "कलपतरू" to Kalpataru) |
-| Reranking | `Qwen/Qwen3-Reranker-0.6B` | scoring candidates for confidence and the abstention margin |
-| OCR | `zai-org/GLM-OCR` | photos of handwritten chits |
-| Transcription | `openai/whisper-large-v3-turbo` | Hindi voice notes (converted to 16 kHz WAV first) |
-| Document parsing | `docling` | PDF purchase orders, returned as Markdown tables |
-| Translation | `google/madlad400-3b-mt` | translating each Hindi/Hinglish reply to English before the guard judges it |
-| Classification | `knowledgator/gliclass-instruct-large-v1.0` | guard on outgoing messages |
-| NER | `urchade/gliner_multi-v2.1` | extracting thicknesses, sizes and quantities as evidence |
+| Read a photo of a handwritten chit | `extract` · `zai-org/GLM-OCR` | `sie.ocr_image` ← `pipeline.read_input` |
+| Transcribe a Hindi voice note (converted to 16 kHz WAV first) | `extract` · `openai/whisper-large-v3-turbo` | `sie.transcribe` ← `pipeline.read_input` |
+| Parse a PDF purchase order into Markdown tables | `extract` · `docling` | `sie.pdf_to_text` ← `pipeline.read_input` |
+| Pull thicknesses, sizes and quantities out as evidence | `extract` · `urchade/gliner_multi-v2.1` | `sie.entities` ← `pipeline.process` |
+| Find the brand, grade, hardware item or learned alias (multilingual: "कलपतरू" finds Kalpataru) | `encode` · `BAAI/bge-m3` | `sie.embed` ← `matcher.match_ply`, `matcher.match_hardware` |
+| Score candidates for the confidence and the "not found" margin | `score` · `Qwen/Qwen3-Reranker-0.6B` | `sie.rerank` ← `matcher` |
+| Translate a Hindi/Hinglish reply to English before checking it | `generate` · `google/madlad400-3b-mt` | `sie.to_english` ← `replies.guard` |
+| Safety-check every outgoing reply (asks for OTP/bank details, promises, etc.) | `extract` · `knowledgator/gliclass-instruct-large-v1.0` | `sie.classify` ← `replies.guard` |
+
+**Seeing it work:** every SIE call is written to the order's trace with model, mode and latency. The order
+screen's **Models used** card lists them, and the sidebar shows "Powered by SIE" when the live engine is in use.
+A typical photo order makes about 17 SIE calls across 7 models.
 
 **Why translate before guarding:** on live SIE, the classifier scored a harmless Hindi hold message ("our accounts team will call you about the pending balance") at 0.99 as "asks for bank details". After translation it scores 0.00, and a real OTP request still scores 0.98.
 

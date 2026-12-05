@@ -9,6 +9,7 @@ dependencies = [
     "fastapi>=0.165.1",
     "google-genai>=3.7.0",
     "httpx>=0.29.0",
+    "imageio-ffmpeg>=0.8.2",
     "numpy>=2.5.5",
     "pillow>=13.0.0",
     "psycopg[binary]>=3.2",
