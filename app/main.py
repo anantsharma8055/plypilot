@@ -11,7 +11,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from . import auth, db, matcher, pipeline, settings, sie
-from .catalogue import BY_SKU, CATALOGUE, CUSTOMERS, CUSTOMER_BY_ID, DATA_DIR, BRANDS, GRADES, SHEET_SIZES, Product, save_catalogue, save_customers, refresh_stock, ply_name
+from .catalogue import BY_SKU, CATALOGUE, CUSTOMERS, CUSTOMER_BY_ID, DATA_DIR, BRANDS, GRADES, SHEET_SIZES, Product, save_catalogue, save_customers, refresh_stock, ply_name, ensure_loaded
 from .matcher import learn_alias, clean_query, ply_key
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -34,12 +34,24 @@ async def require_login(request: Request, call_next):
     if path.startswith("/api/") or path.startswith("/uploads/"):
         if request.method not in ("GET", "HEAD", "OPTIONS") and request.headers.get("x-plypilot") != "1":
             return JSONResponse({"detail": "missing X-PlyPilot header"}, status_code=403)
-        if path not in PUBLIC_API:
-            user = auth.user_from_token(request.cookies.get(auth.COOKIE))
-            if user is None:
-                return JSONResponse({"detail": "sign in first"}, status_code=401)
-            request.state.user = user
+        try:
+            if path not in PUBLIC_API:
+                user = auth.user_from_token(request.cookies.get(auth.COOKIE))
+                if user is None:
+                    return JSONResponse({"detail": "sign in first"}, status_code=401)
+                request.state.user = user
+                if ensure_loaded():
+                    matcher.reset_caches()
+            return await call_next(request)
+        except db.DatabaseUnavailable as e:
+            # 503, not 401: a busy database must never look like being signed out
+            return JSONResponse({"detail": str(e)}, status_code=503, headers={"Retry-After": "2"})
     return await call_next(request)
+
+
+@app.exception_handler(db.DatabaseUnavailable)
+async def database_unavailable(request: Request, exc: db.DatabaseUnavailable):
+    return JSONResponse({"detail": str(exc)}, status_code=503, headers={"Retry-After": "2"})
 
 
 def me(request: Request) -> dict:

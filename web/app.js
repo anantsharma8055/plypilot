@@ -52,7 +52,12 @@ async function api(path, opts = {}) {
   const o = { ...opts };
   o.headers = { "X-PlyPilot": "1", ...(o.headers || {}) };
   if (o.json !== undefined) { o.body = JSON.stringify(o.json); o.headers["Content-Type"] = "application/json"; delete o.json; }
-  const res = await fetch(path, o);
+  let res;
+  for (let attempt = 0; ; attempt++) {  // a busy database answers 503: wait a moment and try again
+    res = await fetch(path, o);
+    if (res.status !== 503 || attempt >= 2 || o.body instanceof FormData) break;
+    await new Promise(ok => setTimeout(ok, 1500 * (attempt + 1)));
+  }
   const data = await res.json().catch(() => ({}));
   if (res.status === 401 && !path.startsWith("/api/auth/")) { showAuth(); throw new Error("Signed out"); }
   if (!res.ok) throw new Error(data.detail ? (typeof data.detail === "string" ? data.detail : JSON.stringify(data.detail)) : res.statusText);
@@ -1074,7 +1079,15 @@ async function start() {
 }
 
 (async function init() {
-  const st = await api("/api/auth/state");
+  let st;
+  try { st = await api("/api/auth/state"); }
+  catch (e) {
+    document.body.classList.remove("booting"); document.body.classList.add("signed-out");
+    $("#auth").innerHTML = `<div class="auth-card"><div class="logo" style="padding:0 0 18px"><div class="logo-mark">${icon("sheets")}</div><span>PlyPilot</span></div>
+      <h2>Can't reach the shop database</h2><p class="muted small">${esc(e.message)}</p>
+      <button class="btn primary lg" style="width:100%" onclick="location.reload()">Try again</button></div>`;
+    return;
+  }
   if (!st.user) return showAuth(st);
   ME = st.user;
   start();

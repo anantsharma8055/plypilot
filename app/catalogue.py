@@ -291,12 +291,20 @@ def product_from_row(row: dict) -> Product:
                    thickness_mm=thk, dimensions=row.get("pp_dimensions") or (row.get("size") or None), **common)
 
 
+_loaded = {"catalogue": False, "customers": False}
+
+
 def load_catalogue() -> list[Product]:
     """Billing database if DATABASE_URL works; else the dealer's edited file; else the synthetic demo catalogue."""
     from . import db
     if db.enabled():
         BRANDS.clear()  # the demo brands are fictional; the shop's own brands come from its products
-        return [product_from_row(r) for r in db.product_rows()]
+        try:
+            rows = db.product_rows()
+        except db.DatabaseUnavailable:
+            return []  # ensure_loaded() fills it in on the first request that reaches the database
+        _loaded["catalogue"] = True
+        return [product_from_row(r) for r in rows]
     if _use_saved_data() and CATALOGUE_FILE.exists():
         return [Product(**{k: v for k, v in d.items() if k in Product.__dataclass_fields__})
                 for d in json.loads(CATALOGUE_FILE.read_text())]
@@ -320,6 +328,10 @@ def refresh_stock() -> bool:
         else:
             fresh = product_from_row(row)
             p.stock, p.rate, p.rate_per_sqft, p.cost = fresh.stock, fresh.rate, fresh.rate_per_sqft, fresh.cost
+            p.reorder_level, p.dimensions = fresh.reorder_level, fresh.dimensions
+            if (fresh.aliases, fresh.name, fresh.group, fresh.unit) != (p.aliases, p.name, p.group, p.unit) and p.category != "ply":
+                p.aliases, p.name, p.group, p.unit = fresh.aliases, fresh.name, fresh.group, fresh.unit
+                changed = True  # the matcher's hardware index uses names and aliases
             if p.category == "ply" and fresh.grade != p.grade and row.get("pp_grade"):
                 p.grade, p.name = fresh.grade, fresh.name
     return changed
@@ -354,7 +366,11 @@ def save_catalogue(p: Product | None = None, new: bool = False) -> None:
 def load_customers() -> list[dict]:
     from . import db
     if db.enabled():
-        saved = db.kv_get("customers")
+        try:
+            saved = db.kv_get("customers")
+        except db.DatabaseUnavailable:
+            return []  # filled in by ensure_loaded(), never the demo customers
+        _loaded["customers"] = True
         return saved if saved else [dict(c) for c in DEFAULT_CUSTOMERS]
     path = DATA_DIR / "customers.json"
     if _use_saved_data() and path.exists():
@@ -374,3 +390,44 @@ CATALOGUE: list[Product] = load_catalogue()
 BY_SKU: dict[str, Product] = {p.sku: p for p in CATALOGUE}
 CUSTOMERS: list[dict] = load_customers()
 CUSTOMER_BY_ID: dict[str, dict] = {c["id"]: c for c in CUSTOMERS}
+
+
+def ensure_loaded() -> bool:
+    """With a database, the first load can fail on a cold start. Finish it on a later request.
+    Raises db.DatabaseUnavailable while the database is still unreachable. Returns True if it loaded now."""
+    from . import db
+    if not db.enabled():
+        return False
+    refresh_customers()
+    if _loaded["catalogue"]:
+        return False
+    if not _loaded["catalogue"]:
+        rows = db.product_rows()
+        for row in rows:
+            p = product_from_row(row)
+            if p.sku not in BY_SKU:
+                CATALOGUE.append(p)
+                BY_SKU[p.sku] = p
+        _loaded["catalogue"] = True
+    return True
+
+
+def refresh_customers() -> None:
+    """Customer terms (credit, discounts) can be edited on another server instance: re-read every few seconds."""
+    import time
+    from . import db
+    if not db.enabled() or time.monotonic() - _loaded.get("customers_at", 0) < 5:
+        return
+    saved = db.kv_get("customers")
+    fresh = saved if saved else [dict(c) for c in DEFAULT_CUSTOMERS]
+    by_id = {c["id"]: c for c in fresh}
+    for c in CUSTOMERS:  # update in place: other modules hold these dicts
+        if c["id"] in by_id:
+            c.clear()
+            c.update(by_id[c["id"]])
+    CUSTOMERS.extend(c for c in fresh if c["id"] not in CUSTOMER_BY_ID)
+    CUSTOMERS[:] = [c for c in CUSTOMERS if c["id"] in by_id]
+    CUSTOMER_BY_ID.clear()
+    CUSTOMER_BY_ID.update({c["id"]: c for c in CUSTOMERS})
+    _loaded["customers"] = True
+    _loaded["customers_at"] = time.monotonic()

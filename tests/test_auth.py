@@ -143,3 +143,23 @@ def test_own_profile_and_password_change():
     assert r.status_code == 200
     assert c.get("/api/orders").status_code == 200  # this session carries on with a fresh cookie
     assert client().post("/api/auth/login", json={"username": "anil", "password": "another-pass-9"}).status_code == 200
+
+
+def test_unreachable_database_is_503_never_signed_out_or_setup(monkeypatch):
+    """A configured database that doesn't answer must not fall back to empty local files: that showed the
+    setup screen and signed people out on Vercel instances that started while the database was busy."""
+    from app import db
+
+    def down(*a, **k):
+        raise db.DatabaseUnavailable("The shop database didn't answer. Try again in a moment.")
+
+    monkeypatch.setattr(db, "enabled", lambda: True)
+    monkeypatch.setattr(db, "query", down)
+    monkeypatch.setattr(db, "kv_get", down)
+    auth.reset_cache()
+    c = client()
+    assert c.get("/api/auth/state").status_code == 503
+    c.cookies.set(auth.COOKIE, "abc.def")
+    assert c.get("/api/orders").status_code == 503
+    assert c.post("/api/auth/setup", json={"name": "X", "username": "xxx", "password": "longenough1"}).status_code == 503
+    assert not auth.USERS_FILE.exists()

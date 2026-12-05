@@ -6,11 +6,13 @@ from __future__ import annotations
 
 import copy
 import json
+import time
 
 from .catalogue import DATA_DIR
 
 SETTINGS_FILE = DATA_DIR / "settings.json"
 _cache: dict = {}
+FRESH_SECONDS = 5
 
 DEFAULTS: dict = {
     "business": {"name": "Sharma Plywood & Hardware", "gstin": "07ABCDE1234F1Z5",
@@ -32,9 +34,10 @@ def _merge(base: dict, patch: dict) -> dict:
 
 def get() -> dict:
     from . import db
-    if db.enabled():  # read once, then from memory: pricing calls this for every line
-        if _cache.get("db") is None:
-            _cache["db"] = db.kv_get("settings") or {}
+    if db.enabled():  # pricing calls this for every line: keep it a few seconds, then re-read
+        # (another server instance may have saved a change in the meantime)
+        if _cache.get("db") is None or time.monotonic() - _cache.get("at", 0) > FRESH_SECONDS:
+            _cache["db"], _cache["at"] = db.kv_get("settings") or {}, time.monotonic()
         return _merge(DEFAULTS, _cache["db"])
     if SETTINGS_FILE.exists():
         try:
@@ -52,7 +55,7 @@ def update(patch: dict) -> dict:
     from . import db
     if db.enabled():
         db.kv_set("settings", new)
-        _cache["db"] = new
+        _cache["db"], _cache["at"] = new, time.monotonic()
         return new
     SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
     SETTINGS_FILE.write_text(json.dumps(new, indent=2, ensure_ascii=False))

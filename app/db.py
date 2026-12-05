@@ -12,6 +12,7 @@ from __future__ import annotations
 import logging
 import os
 import threading
+import time
 
 log = logging.getLogger("plypilot.db")
 
@@ -51,7 +52,13 @@ ALTER TABLE plypilot_product_meta ADD COLUMN IF NOT EXISTS unit TEXT;
 
 _lock = threading.RLock()
 _conn = None
-_state: dict = {"ok": None, "error": None}
+_state: dict = {"schema": False, "error": None}
+
+
+class DatabaseUnavailable(RuntimeError):
+    """DATABASE_URL is set but the database didn't answer. The API turns this into a 503 and the next
+    request tries again; PlyPilot never quietly switches to local files while a database is configured,
+    because that would split one shop's data (and its team logins) across server instances."""
 
 
 def url() -> str | None:
@@ -60,60 +67,79 @@ def url() -> str | None:
     return os.environ.get("DATABASE_URL") or None
 
 
-def _connect():
-    import psycopg
-    # prepare_threshold=None: Supabase's transaction pooler (port 6543) does not support prepared statements.
-    return psycopg.connect(url(), autocommit=True, prepare_threshold=None, connect_timeout=8)
+def _url_problem() -> str | None:
+    u = url()
+    if u and not u.startswith(("postgres://", "postgresql://")):
+        return ("DATABASE_URL must be the Postgres connection string (postgresql://...), "
+                "not the project's https URL: Supabase > Connect")
+    return None
 
 
 def enabled() -> bool:
-    """True when DATABASE_URL is set and the database answered. Checked once per process."""
-    with _lock:
-        if _state["ok"] is None:
-            if not url():
-                _state["ok"] = False
-            else:
-                try:
-                    global _conn
-                    if not url().startswith(("postgres://", "postgresql://")):
-                        raise ValueError("DATABASE_URL must be the Postgres connection string (postgresql://...), "
-                                         "not the project's https URL: Supabase > Connect > Session pooler")
-                    _conn = _connect()
-                    with _conn.cursor() as cur:
-                        cur.execute(SCHEMA)
-                        cur.execute("SELECT to_regclass('public.products') IS NOT NULL")
-                        if not cur.fetchone()[0]:
-                            raise RuntimeError("no `products` table in this database")
-                    _state["ok"] = True
-                    log.warning("PlyPilot storage: Postgres (products from the billing app's table)")
-                except Exception as e:  # noqa: BLE001 - any failure means: use the local files
-                    _state.update(ok=False, error=f"{type(e).__name__}: {e}".split("\n")[0][:200])
-                    log.warning("PlyPilot storage: database unreachable (%s); using local JSON files", _state["error"])
-        return _state["ok"]
+    """True when a usable DATABASE_URL is set. Whether it answers right now is a separate question:
+    calls raise DatabaseUnavailable when it doesn't."""
+    if _url_problem():
+        _state["error"] = _url_problem()
+        return False
+    return bool(url())
+
+
+def _connect():
+    import psycopg
+    # prepare_threshold=None: Supabase's transaction pooler (port 6543) does not support prepared statements.
+    return psycopg.connect(url(), autocommit=True, prepare_threshold=None, connect_timeout=6)
+
+
+def _ready():
+    """An open connection with PlyPilot's tables in place. Tries three times before giving up."""
+    global _conn
+    if _conn is not None and not _conn.closed:
+        return _conn
+    last = None
+    for attempt in range(3):
+        try:
+            _conn = _connect()
+            if not _state["schema"]:
+                with _conn.cursor() as cur:
+                    cur.execute(SCHEMA)
+                    cur.execute("SELECT to_regclass('public.products') IS NOT NULL")
+                    if not cur.fetchone()[0]:
+                        raise RuntimeError("no `products` table in this database")
+                _state["schema"] = True
+                log.warning("PlyPilot storage: Postgres (products from the billing app's table)")
+            _state["error"] = None
+            return _conn
+        except RuntimeError:
+            raise
+        except Exception as e:  # noqa: BLE001 - connection refused, pool full, timeout...
+            last = e
+            _conn = None
+            time.sleep(0.4 * (attempt + 1))
+    _state["error"] = f"{type(last).__name__}: {last}".split("\n")[0][:200]
+    log.warning("PlyPilot storage: database unreachable (%s)", _state["error"])
+    raise DatabaseUnavailable("The shop database didn't answer. Try again in a moment.")
 
 
 def status() -> dict:
-    enabled()
-    return {"backend": "postgres" if _state["ok"] else "files", "configured": bool(url()), "error": _state["error"]}
+    return {"backend": "postgres" if enabled() else "files", "configured": bool(url()), "error": _state["error"]}
 
 
 def query(sql: str, params: tuple | list = (), fetch: bool = True) -> list[dict]:
     """Run one statement; reconnects once if the connection dropped (Supabase closes idle ones)."""
+    import psycopg
     from psycopg.rows import dict_row
     global _conn
     with _lock:
         for attempt in (1, 2):
+            conn = _ready()
             try:
-                if _conn is None or _conn.closed:
-                    _conn = _connect()
-                with _conn.cursor(row_factory=dict_row) as cur:
+                with conn.cursor(row_factory=dict_row) as cur:
                     cur.execute(sql, params)
                     return cur.fetchall() if fetch and cur.description else []
-            except Exception as e:  # noqa: BLE001
-                import psycopg
-                if attempt == 2 or not isinstance(e, psycopg.OperationalError):
-                    raise
+            except psycopg.OperationalError:
                 _conn = None
+                if attempt == 2:
+                    raise DatabaseUnavailable("The shop database dropped the connection. Try again in a moment.")
     return []
 
 
@@ -131,6 +157,12 @@ def _dumps(obj) -> str:
 def kv_get(key: str):
     rows = query("SELECT value FROM plypilot_kv WHERE key = %s", (key,))
     return rows[0]["value"] if rows else None
+
+
+def kv_setdefault(key: str, value):
+    """Store value only if the key is new; return whatever is stored (safe when two servers race)."""
+    query("INSERT INTO plypilot_kv (key, value) VALUES (%s, %s) ON CONFLICT (key) DO NOTHING", (key, jsonb(value)), fetch=False)
+    return kv_get(key)
 
 
 def kv_set(key: str, value) -> None:

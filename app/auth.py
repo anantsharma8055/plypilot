@@ -79,10 +79,7 @@ def _secret() -> bytes:
             return _cache["secret"]
         from . import db
         if db.enabled():
-            s = db.kv_get("session_secret")
-            if not s:
-                s = secrets.token_hex(32)
-                db.kv_set("session_secret", s)
+            s = db.kv_get("session_secret") or db.kv_setdefault("session_secret", secrets.token_hex(32))
         elif SECRET_FILE.exists():
             s = SECRET_FILE.read_text().strip()
         else:
